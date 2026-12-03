@@ -1,0 +1,33 @@
+[project]
+name = "ail-2611-takehome-candidate-pack-v2"
+version = "0.1.0"
+description = "CHS service desk simulator"
+readme = "README.md"
+authors = [
+    { name = "Subin Krishna K T", email = "subinkrishna006@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic>=0.76",
+    "fastapi>=0.115",
+    "jsonschema>=4.23",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3.0",
+    "openai>=2.28",
+    "pydantic>=2.11",
+    "python-dotenv>=1.0",
+    "python-multipart>=0.0.22",
+    "tzdata>=2025.2",
+    "uvicorn>=0.34",
+]
+
+[project.scripts]
+ail-2611-takehome-candidate-pack-v2 = "ail_2611_takehome_candidate_pack_v2:main"
+chs = "ail_2611_takehome_candidate_pack_v2:main"
+
+[dependency-groups]
+dev = ["httpx>=0.28", "pytest>=8.3"]
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13.0"]
+build-backend = "uv_build"

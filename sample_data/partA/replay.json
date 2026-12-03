@@ -1,0 +1,109 @@
+{
+  "text": [
+    {
+      "text": "Hi, this is Dr Sara from Harbourview Dental. Our VRF outdoor unit VRF-HD-4410 is showing error E4 and the treatment rooms are getting hot. We have patients from 2pm today.",
+      "facts": {
+        "language": "en",
+        "serial": "VRF-HD-4410",
+        "issue_summary_en": "The VRF outdoor unit displays E4 and the treatment rooms are getting hot. Patients are scheduled from 2 PM.",
+        "symptoms": ["Treatment rooms are getting hot"],
+        "error_codes": ["E4"],
+        "condition": "reduced",
+        "business_impact": "Patients are scheduled from 2 PM"
+      }
+    },
+    {
+      "text": "السلام عليكم، المكيف عندنا ما يبرّد من الصبح والجو حار جدًا",
+      "facts": {
+        "language": "ar",
+        "issue_summary_en": "The customer reports that the AC has not cooled since this morning. The premises are very hot.",
+        "symptoms": ["AC not cooling", "Premises very hot"],
+        "onset": "This morning",
+        "condition": "reduced",
+        "cooling_lost": true
+      }
+    },
+    {
+      "text": "नमस्ते, मैं रवि बोल रहा हूँ। मेरिडियन लॉजिस्टिक्स से, हमारे जेबेल अली वेयरहाउस में कोल्ड रूम का कंप्रेसर कल रात से बार-बार बंद हो रहा है और अंदर का तापमान बढ़ता जा रहा है। सामान खराब हो सकता है, कृपया जल्दी किसी को भेजिए।",
+      "facts": {
+        "language": "hi",
+        "issue_summary_en": "The cold-room compressor has repeatedly stopped since last night and the room temperature is rising. The customer reports a risk of stock spoilage.",
+        "symptoms": ["Compressor repeatedly shuts down", "Cold-room temperature rising"],
+        "onset": "Last night",
+        "business_impact": "Stock may spoil",
+        "condition": "down",
+        "cooling_lost": true,
+        "stock_or_life_at_risk": true,
+        "transcript_en": "Hello, this is Ravi from Meridian Logistics. The cold-room compressor at our Jebel Ali warehouse has been repeatedly stopping since last night and the temperature inside keeps rising. The stock could spoil, so please send someone soon."
+      }
+    },
+    {
+      "text": "ہمارا ایئر کمپریسر بند ہو گیا ہے اور اسکرین پر الارم آ رہا ہے۔ پروڈکشن رکی ہوئی ہے۔ کیا آپ آج دوپہر تین بجے تک انجینئر بھیج سکتے ہیں؟",
+      "facts": {
+        "language": "ur",
+        "issue_summary_en": "The air compressor has stopped and its display is showing an alarm. Production has stopped.",
+        "symptoms": ["Air compressor stopped", "Controller alarm"],
+        "business_impact": "Production is stopped",
+        "condition": "down",
+        "requested_time": "آج دوپہر تین بجے تک"
+      }
+    },
+    {
+      "text": "My AC is not working. Please send someone asap",
+      "facts": {
+        "language": "en",
+        "issue_summary_en": "The customer reports that their AC is not working. They have asked for urgent assistance.",
+        "symptoms": ["AC not working"],
+        "condition": "down",
+        "requested_time": "asap"
+      }
+    },
+    {
+      "text": "I am Noor from Demo Bakery, at the Al Quoz shop. Serial DEMO-1234. The AC is down and the shop has closed.",
+      "facts": {
+        "language": "en",
+        "contact_name": "Noor",
+        "company": "Demo Bakery",
+        "site": "Al Quoz shop",
+        "serial": "DEMO-1234",
+        "issue_summary_en": "The customer reports that the AC is down. The shop is closed as a result.",
+        "condition": "down",
+        "business_impact": "Shop closed"
+      }
+    },
+    {
+      "text": "السلام عليكم، أنا من نادي ستايلاين الرياضي. وحدة التكييف في صالة التمارين تصدر صوتاً عالياً وتتوقف عن التبريد كل بضع دقائق. أرجو المساعدة.",
+      "facts": {
+        "language": "ar",
+        "issue_summary_en": "The AC in the exercise area is making a loud noise. It stops cooling every few minutes.",
+        "symptoms": ["Loud noise", "Intermittent cooling"],
+        "condition": "reduced",
+        "transcript_en": "Hello, I’m from Skyline Sports Club. The AC unit in the exercise area is making a loud noise and stops cooling every few minutes. Please help."
+      }
+    }
+  ],
+  "media": {
+    "audio/S3_hindi_voice_note.ogg": {
+      "text": "नमस्ते, मैं रवि बोल रहा हूँ। मेरिडियन लॉजिस्टिक्स से, हमारे जेबेल अली वेयरहाउस में कोल्ड रूम का कंप्रेसर कल रात से बार-बार बंद हो रहा है और अंदर का तापमान बढ़ता जा रहा है। सामान खराब हो सकता है, कृपया जल्दी किसी को भेजिए।",
+      "language": "hi",
+      "intelligible": true
+    },
+    "audio/S6_unclear_noise.ogg": {"text": "", "language": null, "intelligible": false},
+    "audio/S7_arabic_voice_note.ogg": {
+      "text": "السلام عليكم، أنا من نادي ستايلاين الرياضي. وحدة التكييف في صالة التمارين تصدر صوتاً عالياً وتتوقف عن التبريد كل بضع دقائق. أرجو المساعدة.",
+      "language": "ar",
+      "intelligible": true
+    },
+    "images/S3_nameplate_cold_room_unit.png": {
+      "serial": "CR-MD-6603",
+      "equipment_description": "Frostline FL-CU 7.5 cold-room condensing unit",
+      "description_en": "Cold-room condensing unit nameplate, serial CR-MD-6603."
+    },
+    "images/S4_controller_alarm.png": {
+      "serial": "SC-LT-51231",
+      "equipment_description": "AIRFORGE SC55 controller",
+      "error_codes": ["A12"],
+      "description_en": "Display shows alarm A12 for high discharge temperature, discharge temperature 118 C, load 0%, and status TRIPPED."
+    }
+  }
+}

@@ -175,6 +175,7 @@ ReportProgress = Callable[[Stage], None]
 class TurnContext(TypedDict):
     report: ReportProgress | None
     providers: Providers
+    transcribe: Callable[[Path, str], Transcript] | None
 
 
 class IntakeWorkflow:
@@ -189,12 +190,16 @@ class IntakeWorkflow:
         graph.add_edge("decide", END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
-    def run(self, chat_id: str, turn: dict, report: ReportProgress | None = None) -> dict:
+    def run(self, chat_id: str, turn: dict, report: ReportProgress | None = None, *,
+            transcribe: Callable[[Path, str], Transcript] | None = None) -> dict:
         config = {"configurable": {"thread_id": chat_id}}
         provider = self.providers
-        if isinstance(provider, LiveProviders) and (model := turn.get("text_model")):
-            provider = provider.with_text_model(model)
-        context: TurnContext = {"report": report, "providers": provider}
+        if isinstance(provider, LiveProviders):
+            if model := turn.get("text_model"):
+                provider = provider.with_text_model(model)
+            if (audio := turn.get("stt_model")) and audio.startswith("openai:"):
+                provider = provider.with_audio_model(audio.split(":", 1)[1])
+        context: TurnContext = {"report": report, "providers": provider, "transcribe": transcribe}
         checkpoint = self.graph.get_state(config)
         previous = checkpoint.values or {}
         if previous.get("turn", {}).get("id") == turn["id"]:
@@ -211,13 +216,13 @@ class IntakeWorkflow:
             "assistant": summarize_calls(reply_calls, live=self.live),
         }}
 
-    def _call(self, log: list[dict], label: str, call, *args):
+    def _call(self, log: list[dict], label: str, call, *args, selected_model: str | None = None):
         model_setting = {
             "transcribe": "audio_model", "read_photo": "image_model",
             "extract_text": "text_model", "translate_reply": "text_model", "draft_reply": "text_model",
         }[label]
         provider = getattr(call, "__self__", self.providers)
-        source = getattr(provider, model_setting, type(provider).__name__)
+        source = selected_model or getattr(provider, model_setting, type(provider).__name__)
         entry = {"tool": label, "source": source, "status": "ok"}
         with collect_provider_calls() as calls:
             try:
@@ -232,6 +237,7 @@ class IntakeWorkflow:
         turn, log = state["turn"], []
         report = runtime.context["report"]
         provider = runtime.context["providers"]
+        custom_stt = runtime.context["transcribe"]
         photos, media, transcripts = [], [], []
         bad_audio = bad_photo = False
         for attachment in turn["attachments"]:
@@ -240,7 +246,10 @@ class IntakeWorkflow:
             if attachment["type"] == "voice":
                 if report:
                     report("transcribing_voice")
-                result: Transcript | None = self._call(log, "transcribe", provider.transcribe, path, attachment["mime"])
+                result: Transcript | None = self._call(
+                    log, "transcribe", custom_stt or provider.transcribe, path, attachment["mime"],
+                    selected_model=turn.get("stt_model") if custom_stt else None,
+                )
                 if result is not None and result.intelligible and result.text.strip():
                     transcripts.append(result)
                     base.update(description_en="Customer voice note.", transcript_original=result.text)

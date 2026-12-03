@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from .api import create_app
 from .providers import LiveProviders, ProviderFailure, ReplayProviders, configured_text_models
 from .repository import Repository, dump
+from .speech import SpeechProviders
 from .triage import InputError, build_report
 from .triage_store import TriageStore
 
@@ -47,7 +48,8 @@ def main() -> None:
         factories = {"live": _live_providers, "replay": _replay_providers}
         default = factories.pop(args.mode)
         app = create_app(SAMPLES, runtime, default, args.mode, alternate_providers=factories,
-                         live_text_models=configured_text_models(), triage_live_provider=_live_providers)
+                         live_text_models=configured_text_models(), triage_live_provider=_live_providers,
+                         speech_providers=SpeechProviders.from_environment())
         uvicorn.run(app, host="127.0.0.1", port=args.port)
         return
     if args.command == "triage":

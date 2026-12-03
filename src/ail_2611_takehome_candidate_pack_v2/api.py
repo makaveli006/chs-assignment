@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Callable
@@ -16,11 +18,14 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadF
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langgraph.checkpoint.sqlite import SqliteSaver
+from pydantic import BaseModel, Field
 
+from .analytics import collect_provider_calls
 from .contracts import ConfirmVisit, StartConversation
 from .providers import LiveProviders, ProviderFailure, Providers, TextModel
 from .replies import TEMPLATES, render
 from .repository import ApprovalError, MissingRecord, Repository, identifier
+from .speech import MAX_VOICE_TEXT, VOICE, SpeechProviders
 from .triage_store import TriageStore, triage_routes
 from .workflow import DUBAI, IntakeWorkflow, Registry, ReportProgress, Stage, phone_number
 
@@ -29,6 +34,10 @@ MAX_FILE = 8 * 1024 * 1024
 MAX_BODY = 2 * MAX_FILE + 64 * 1024
 MISSING_DETAIL = "This item is not in the current demo session."
 logger = logging.getLogger(__name__)
+
+
+class PlaySpeech(BaseModel):
+    model: str = Field(min_length=1, max_length=100)
 
 
 def media_format(blob: bytes) -> tuple[str, str, str]:
@@ -53,6 +62,7 @@ def create_app(
     *, alternate_providers: dict[str, Callable[[], Providers]] | None = None,
     live_text_models: Sequence[TextModel] = (),
     triage_live_provider: Callable[[], LiveProviders] | None = None,
+    speech_providers: SpeechProviders | None = None,
 ) -> FastAPI:
     registry = Registry(sample_dir)
     db_path = runtime / "chs_demo.sqlite3"
@@ -60,6 +70,8 @@ def create_app(
     files.mkdir(parents=True, exist_ok=True)
     repo = Repository(db_path, default_mode=mode)
     locks = [Lock() for _ in range(32)]
+    speech = speech_providers or SpeechProviders({})
+    speech_locks = [Lock() for _ in range(16)]
     sources = {**(alternate_providers or {}), mode: providers}
     models = {model["id"]: model for model in live_text_models} if "live" in sources else {}
     default_text_model = next(iter(models), None)
@@ -103,6 +115,24 @@ def create_app(
         if requested is not None and requested not in models:
             raise HTTPException(422, "That text model is unavailable. Choose another model.")
         return requested or default_text_model
+
+    def select_stt(conversation_mode: str, requested: str | None, uploads: list[tuple[bytes, dict]]) -> str | None:
+        voice_formats = {item["mime"] for _, item in uploads if item["type"] == "voice"}
+        if not voice_formats:
+            return None
+        if conversation_mode != "live":
+            if requested is not None:
+                raise HTTPException(422, "Choose a speech-to-text model in Live mode.")
+            return None
+        selected = requested or speech.default_stt
+        if selected is None:
+            return None
+        option = speech.stt.get(selected)
+        if option is None:
+            raise HTTPException(422, "That speech-to-text model is unavailable.")
+        if not voice_formats.issubset(option.formats):
+            raise HTTPException(415, f"{option.label} accepts MP3 in this demo. Pick another model for this voice note.")
+        return selected
 
     app.add_middleware(
         CORSMiddleware,
@@ -154,7 +184,10 @@ def create_app(
         ]
         return {"mode": mode, "modes": [item for item in ("live", "replay") if item in sources],
                 "senders": senders, "scenarios": scenarios, "text_models": list(models.values()),
-                "default_text_model": default_text_model}
+                "default_text_model": default_text_model,
+                "stt_models": [option.public() for option in speech.stt.values()] if "live" in sources else [],
+                "default_stt_model": speech.default_stt if "live" in sources else None,
+                "tts_models": [option.public() for option in speech.tts.values()] if "live" in sources else []}
 
     @app.get("/demo/scenarios/{scenario_id}/attachment/{index}")
     def scenario_attachment(scenario_id: str, index: int):
@@ -190,6 +223,7 @@ def create_app(
         report: ReportProgress | None = None,
         *,
         text_model: str | None = None,
+        stt_model: str | None = None,
     ):
         with locks[hash(chat_id) % len(locks)]:
             chat = repo.conversation(chat_id)
@@ -204,12 +238,13 @@ def create_app(
                 held = read_uploads()
                 if not text and not held:
                     raise HTTPException(422, "Add a message or attachment.")
-                content = {"text": text, "attachments": [], "text_model": selected_model}
+                selected_stt = select_stt(chat["mode"], stt_model, held)
+                content = {"text": text, "attachments": [], "text_model": selected_model, "stt_model": selected_stt}
                 try:
                     for blob, attachment in held:
                         (files / attachment["path"]).write_bytes(blob)
                         content["attachments"].append(attachment)
-                    repo.save_input(chat_id, mid, text, content["attachments"], selected_model)
+                    repo.save_input(chat_id, mid, text, content["attachments"], selected_model, stt_model=selected_stt)
                 except Exception:
                     for attachment in content["attachments"]:
                         (files / attachment["path"]).unlink(missing_ok=True)
@@ -219,7 +254,9 @@ def create_app(
             graph_input = {**content, "id": mid, "sender": chat["sender"], "attachments": [
                 {**item, "path": str(files / item["path"])} for item in content["attachments"]
             ]}
-            result = intake.run(chat_id, graph_input, report)
+            saved_stt = content.get("stt_model")
+            transcribe = partial(speech.transcribe, saved_stt) if saved_stt and not saved_stt.startswith("openai:") else None
+            result = intake.run(chat_id, graph_input, report, transcribe=transcribe)
             repo.complete_turn(chat_id, mid, result)
             return repo.conversation(chat_id)
 
@@ -231,6 +268,7 @@ def create_app(
         attachments: Annotated[list[UploadFile] | None, File()] = None,
         accept: Annotated[str, Header()] = "",
         text_model: Annotated[str | None, Form(max_length=100)] = None,
+        stt_model: Annotated[str | None, Form(max_length=100)] = None,
     ):
         mid, text, incoming = message_id.hex, text.strip(), attachments or []
         if len(incoming) > 2:
@@ -240,7 +278,7 @@ def create_app(
             return [_read_upload(upload) for upload in incoming]
 
         if "text/event-stream" not in {item.split(";", 1)[0].strip().lower() for item in accept.split(",")}:
-            return process_turn(chat_id, mid, text, read_uploads, text_model=text_model)
+            return process_turn(chat_id, mid, text, read_uploads, text_model=text_model, stt_model=stt_model)
 
         chat = repo.conversation(chat_id)
         saved = repo.pending_input(chat_id, mid)
@@ -255,6 +293,7 @@ def create_app(
                     raise HTTPException(422, "Add a message or attachment.")
                 # The upload streams belong to the request. Validate and hold bytes for the worker.
                 held = read_uploads()
+                select_stt(chat["mode"], stt_model, held)
 
         async def events():
             loop = asyncio.get_running_loop()
@@ -268,7 +307,8 @@ def create_app(
 
             def work():
                 try:
-                    conversation = process_turn(chat_id, mid, text, lambda: held, progress, text_model=text_model)
+                    conversation = process_turn(chat_id, mid, text, lambda: held, progress, text_model=text_model,
+                                                stt_model=stt_model)
                 except MissingRecord:
                     emit("error", {"status": 404, "detail": MISSING_DETAIL})
                 except ApprovalError as exc:
@@ -302,6 +342,46 @@ def create_app(
         attachment = repo.attachment(chat_id, attachment_id)
         return FileResponse(files / attachment["path"], media_type=attachment["mime"], headers={
             "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.post("/conversations/{chat_id}/messages/{message_id}/speech")
+    def play_speech(chat_id: str, message_id: str, body: PlaySpeech):
+        message = repo.speech_message(chat_id, message_id)
+        if message["mode"] != "live":
+            raise HTTPException(422, "Voice reply playback is available in Live mode.")
+        model = speech.tts.get(body.model)
+        if model is None:
+            raise HTTPException(422, "That text-to-speech model is unavailable.")
+        language, spoken_text = message["language"], message["text"]
+        if language not in model.languages:
+            raise HTTPException(422, "Choose a text-to-speech model that supports this reply’s language.")
+        if not spoken_text or len(spoken_text) > MAX_VOICE_TEXT:
+            raise HTTPException(422, "This reply is outside the supported speech length.")
+        fingerprint = sha256(json.dumps([
+            chat_id, message_id, model.model, VOICE[model.provider][language], language, spoken_text,
+        ]).encode("utf-8")).hexdigest()
+        wav = model.provider == "munsit"
+        directory = runtime / "speech"
+        clip = directory / (fingerprint + (".wav" if wav else ".mp3"))
+        with speech_locks[int(fingerprint[:2], 16) % len(speech_locks)]:
+            repo.speech_message(chat_id, message_id)
+            if not clip.is_file():
+                with collect_provider_calls() as calls:
+                    try:
+                        blob, _ = speech.synthesize(model.id, spoken_text, language)
+                    except ProviderFailure as exc:
+                        repo.record_speech(chat_id, message_id, model.model, str(exc), calls)
+                        raise HTTPException(502, f"{model.label} could not generate this clip. Try again or choose another model.") from None
+                repo.record_speech(chat_id, message_id, model.model, "ok", calls)
+                directory.mkdir(exist_ok=True)
+                temporary = clip.with_suffix(".tmp")
+                try:
+                    temporary.write_bytes(blob)
+                    temporary.replace(clip)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        return FileResponse(clip, media_type="audio/wav" if wav else "audio/mpeg", headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
         })
 
     @app.get("/dispatcher/tickets")

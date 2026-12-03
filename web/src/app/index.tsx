@@ -6,14 +6,17 @@ import {
   ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import { API, ApiError, CHAT_KEY, post, request, streamChatTurn } from '../api';
-import type { Chat, Demo, Message, MessageAnalytics, Mode, ProgressStage, Scenario, TextModel } from '../api';
+import type { Chat, Demo, Message, MessageAnalytics, Mode, ProgressStage, Scenario, SpeechModel, TextModel } from '../api';
 import { ModelSelector } from '../model-selector';
+import { SpeechPlayback } from '../speech-playback';
 import { base, Button, colors, Dialog, Field, Icon, IconButton, Notice } from '../ui';
 import type { IconName } from '../ui';
 
 type DraftFile = { name: string; file?: File; url?: string };
-type Pending = { id: string; text: string; files: DraftFile[]; createdAt: string; textModel?: string };
+type Pending = { id: string; text: string; files: DraftFile[]; createdAt: string; textModel?: string; sttModel?: string };
 const emptyModels: TextModel[] = [];
+const emptySpeechModels: SpeechModel[] = [];
+const textOnly: SpeechModel = { id: 'none', label: 'Text only', provider: 'none', description: 'Written replies', languages: [] };
 const dubaiMessageTime = new Intl.DateTimeFormat('en-AE', {
   timeZone: 'Asia/Dubai', hour: 'numeric', minute: '2-digit', hour12: true,
 });
@@ -45,6 +48,8 @@ export default function CustomerChat() {
   const [chat, setChat] = useState<Chat>();
   const [preferredMode, setPreferredMode] = useState<Mode>();
   const [preferredModel, setPreferredModel] = useState<string>();
+  const [preferredStt, setPreferredStt] = useState<string>();
+  const [preferredTts, setPreferredTts] = useState('none');
   const [sender, setSender] = useState('');
   const [showSenders, setShowSenders] = useState(false);
   const [scenario, setScenario] = useState('');
@@ -64,6 +69,10 @@ export default function CustomerChat() {
   const mode = preferredMode ?? chat?.mode ?? demo?.mode;
   const models = demo?.text_models ?? emptyModels;
   const textModel = models.some((model) => model.id === preferredModel) ? preferredModel : demo?.default_text_model;
+  const sttModels = demo?.stt_models ?? emptySpeechModels;
+  const sttModel = sttModels.some((model) => model.id === preferredStt) ? preferredStt : demo?.default_stt_model;
+  const ttsModels = demo?.tts_models ?? emptySpeechModels;
+  const ttsModel = mode === 'live' ? ttsModels.find((model) => model.id === preferredTts) : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,8 +88,10 @@ export default function CustomerChat() {
         setPending(id ? {
           id, text: saved?.text ?? '', files: [], createdAt: saved?.created_at ?? new Date().toISOString(),
           textModel: saved?.text_model,
+          sttModel: saved?.stt_model,
         } : null);
         setPreferredModel(result.messages.findLast((message) => Boolean(message.text_model))?.text_model);
+        setPreferredStt(result.messages.findLast((message) => Boolean(message.stt_model))?.stt_model);
         setSendError('');
         setChat(result);
         setPreferredMode(result.mode);
@@ -176,6 +187,7 @@ export default function CustomerChat() {
     const outgoing = pending ?? {
       id: crypto.randomUUID().replaceAll('-', ''), text: draft.trim(), files, createdAt: new Date().toISOString(),
       textModel: chat?.mode === 'live' ? textModel ?? undefined : undefined,
+      sttModel: chat?.mode === 'live' && files.length ? sttModel ?? undefined : undefined,
     };
     setPending(outgoing);
     setDraft('');
@@ -195,6 +207,7 @@ export default function CustomerChat() {
       form.append('message_id', outgoing.id);
       form.append('text', outgoing.text);
       if (outgoing.textModel) form.append('text_model', outgoing.textModel);
+      if (outgoing.sttModel) form.append('stt_model', outgoing.sttModel);
       for (const [name, upload] of uploads) form.append('attachments', upload, name);
       const updated = await streamChatTurn(`/conversations/${chatId}/messages`, form, setProgress);
       setChat(updated);
@@ -319,7 +332,7 @@ export default function CustomerChat() {
               onContentSizeChange={() => history.current?.scrollToEnd({ animated: false })}>
               {chat && (chat.messages.length || localMessage) ? [
                 ...chat.messages.map((message) => (
-                  <ChatMessage key={message.id} chatId={chat.id} message={message} wide={width >= 1180} />
+                  <ChatMessage key={message.id} chatId={chat.id} message={message} wide={width >= 1180} tts={ttsModel} />
                 )),
                 localMessage && <ChatMessage key={localMessage.id} chatId={chat.id} message={localMessage}
                   pendingFiles={pending?.files} wide={width >= 1180} />,
@@ -358,6 +371,12 @@ export default function CustomerChat() {
                 <View style={styles.sendActions}>
                   <ModelSelector models={models} selectedId={pending?.textModel ?? textModel}
                     replay={mode === 'replay'} disabled={locked || busy || mode !== 'live'} onSelect={setPreferredModel} />
+                  <ModelSelector title="Speech to text" menuLabel="Speech-to-text models" icon="mic-outline" speech
+                    models={sttModels} selectedId={pending?.sttModel ?? sttModel}
+                    replay={mode === 'replay'} disabled={locked || busy || mode !== 'live'} onSelect={setPreferredStt} />
+                  <ModelSelector title="Text to speech" menuLabel="Text-to-speech models" icon="volume-medium-outline" speech
+                    models={[textOnly, ...ttsModels]} selectedId={ttsModel?.id ?? textOnly.id}
+                    replay={mode === 'replay'} disabled={busy || mode !== 'live' || !ttsModels.length} onSelect={setPreferredTts} />
                   <Button icon="send-outline" disabled={!chat || sending || busy || !(draft.trim() || files.length || pending)}
                     onPress={() => void submit()}>
                     {pending && !sending ? 'Retry send' : 'Send message'}
@@ -388,8 +407,8 @@ export default function CustomerChat() {
   );
 }
 
-function ChatMessage({ chatId, message, wide, pendingFiles }: {
-  chatId: string; message: Message; wide: boolean; pendingFiles?: DraftFile[];
+function ChatMessage({ chatId, message, wide, pendingFiles, tts }: {
+  chatId: string; message: Message; wide: boolean; pendingFiles?: DraftFile[]; tts?: SpeechModel;
 }) {
   const outgoing = message.role === 'customer';
   const rtl = ['ar', 'ur', 'fa', 'he'].includes(message.language) ||
@@ -405,6 +424,8 @@ function ChatMessage({ chatId, message, wide, pendingFiles }: {
           <View style={styles.messageMain}>
             <Text style={styles.messageBy}>{outgoing ? 'Customer' : message.role === 'dispatcher' ? 'Dispatcher' : 'Service desk'}</Text>
             {message.text ? <Text style={[base.body, rtl && styles.rtl]}>{message.text}</Text> : null}
+            {!outgoing && tts && message.text ? <SpeechPlayback key={tts.id}
+              chatId={chatId} messageId={message.id} language={message.language} model={tts} /> : null}
             {message.attachments.map((attachment) => {
               const source = `${API}/conversations/${chatId}/attachments/${attachment.id}`;
               return <View key={attachment.id} style={styles.media}>

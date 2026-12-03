@@ -1,24 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { Image, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import type { TextModel } from './api';
+import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import type { ImageSourcePropType } from 'react-native';
+import type { SpeechModel, TextModel } from './api';
 import { colors, Icon } from './ui';
+import type { IconName } from './ui';
 
 type Anchor = { x: number; y: number; height: number };
 type ButtonRef = ComponentRef<typeof Pressable>;
+type ModelOption = SpeechModel | TextModel;
 const menuWidth = 245;
 const margin = 10;
-const logos = {
+const logos: Partial<Record<ModelOption['provider'], ImageSourcePropType>> = {
   anthropic: require('../assets/claude-ai.svg'),
+  munsit: require('../assets/munsit.png'),
   openai: require('../assets/openai.webp'),
+  shunya: require('../assets/shunyalabs.ai.jpeg'),
+  uplift: require('../assets/uplift.jpg'),
 };
 
-export function ModelSelector({ models, selectedId, replay, disabled, onSelect }: {
-  models: TextModel[];
+export function ModelSelector({ models, selectedId, replay, disabled, onSelect, title = 'Model',
+  menuLabel = 'Text models', icon = 'layers-outline', speech = false }: {
+  models: ModelOption[];
   selectedId?: string | null;
   replay: boolean;
   disabled: boolean;
   onSelect: (model: string) => void;
+  title?: string;
+  menuLabel?: string;
+  icon?: IconName;
+  speech?: boolean;
 }) {
   const trigger = useRef<ButtonRef>(null);
   const options = useRef<(ButtonRef | null)[]>([]);
@@ -30,7 +41,7 @@ export function ModelSelector({ models, selectedId, replay, disabled, onSelect }
   const open = !locked && anchor !== undefined;
   const label = replay ? 'Replay' : selected?.label ?? selectedId ?? 'Unavailable';
   const panelWidth = Math.min(menuWidth, width - margin * 2);
-  const panelHeight = models.length * 56 + 12;
+  const panelHeight = Math.min(models.length * 56 + 12, height - 2 * margin);
   const left = Math.max(margin, Math.min(anchor?.x ?? margin, width - panelWidth - margin));
   const below = (anchor?.y ?? margin) + (anchor?.height ?? 0) + 6;
   const panelTop = below + panelHeight <= height - margin
@@ -57,14 +68,14 @@ export function ModelSelector({ models, selectedId, replay, disabled, onSelect }
   }, [models.length, open, selectedIndex]);
 
   return <>
-    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={`Model, ${label}`}
+    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={`${title}, ${label}`}
       aria-haspopup="dialog" aria-expanded={open} disabled={locked}
       onPress={() => trigger.current?.measureInWindow((x, y, _width, height) => setAnchor({ x, y, height }))}
-      style={({ pressed }) => [styles.trigger, width < 600 && styles.compactTrigger, locked && styles.disabled,
+      style={({ pressed }) => [styles.trigger, speech && styles.speechTrigger, width < 600 && styles.compactTrigger, locked && styles.disabled,
         (pressed || open) && styles.activeTrigger]}>
-      <ModelIcon provider={selected?.provider} />
+      <ModelIcon provider={selected?.provider} icon={icon} />
       <View style={styles.triggerCopy}>
-        <Text style={styles.label}>Model</Text>
+        <Text style={styles.label}>{title}</Text>
         <Text style={styles.name} numberOfLines={1}>{label}</Text>
       </View>
       <Icon name={open ? 'chevron-up-outline' : 'chevron-down-outline'} size={17} />
@@ -73,16 +84,17 @@ export function ModelSelector({ models, selectedId, replay, disabled, onSelect }
       onShow={() => { if (Platform.OS === 'web') requestAnimationFrame(() => options.current[Math.max(selectedIndex, 0)]?.focus()); }}>
       <View style={styles.overlay}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} tabIndex={-1} accessible={false} />
-        <View role="dialog" accessibilityLabel="Text models" accessibilityViewIsModal
+        <View role="dialog" accessibilityLabel={menuLabel} accessibilityViewIsModal
           style={[styles.menu, { left, top: panelTop, width: panelWidth }]}>
-          <View role="radiogroup" accessibilityLabel="Live text model">
+          <ScrollView style={{ maxHeight: panelHeight - 12 }} keyboardShouldPersistTaps="handled">
+          <View role="radiogroup" accessibilityLabel={title}>
             {models.map((model, index) => (
               <Pressable key={model.id} ref={(node) => { options.current[index] = node; }}
                 role="radio" aria-checked={selectedId === model.id}
                 accessibilityLabel={`${model.label}, ${model.description}`}
                 onPress={() => { onSelect(model.id); close(); }}
                 style={({ pressed }) => [styles.option, (selectedId === model.id || pressed) && styles.highlight]}>
-                <ModelIcon provider={model.provider} />
+                <ModelIcon provider={model.provider} icon={icon} />
                 <View style={styles.optionCopy}>
                   <Text style={styles.name} numberOfLines={1}>{model.label}</Text>
                   <Text style={styles.label}>{model.description}</Text>
@@ -91,15 +103,17 @@ export function ModelSelector({ models, selectedId, replay, disabled, onSelect }
               </Pressable>
             ))}
           </View>
+          </ScrollView>
         </View>
       </View>
     </Modal> : null}
   </>;
 }
 
-function ModelIcon({ provider }: { provider?: TextModel['provider'] }) {
+function ModelIcon({ provider, icon }: { provider?: ModelOption['provider']; icon: IconName }) {
+  const logo = provider ? logos[provider] : undefined;
   return <View aria-hidden style={[styles.icon, provider === 'anthropic' && styles.claudeIcon]}>
-    {provider ? <Image source={logos[provider]} style={styles.logo} resizeMode="contain" /> : <Icon name="layers-outline" size={17} />}
+    {logo ? <Image source={logo} style={styles.logo} resizeMode="contain" /> : <Icon name={icon} size={17} />}
   </View>;
 }
 
@@ -109,6 +123,7 @@ const styles = StyleSheet.create({
     borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.soft,
   },
   compactTrigger: { width: 148 },
+  speechTrigger: { width: 188 },
   activeTrigger: { borderColor: colors.accent },
   disabled: { opacity: 0.65 },
   triggerCopy: { flex: 1, minWidth: 0, gap: 1, paddingLeft: 8, borderLeftWidth: 1, borderLeftColor: colors.line },

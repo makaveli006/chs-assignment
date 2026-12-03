@@ -48,7 +48,7 @@ class Repository:
                     seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL,
                     conversation_id TEXT NOT NULL REFERENCES conversations(id),
                     role TEXT NOT NULL, text TEXT NOT NULL, language TEXT NOT NULL,
-                    attachments TEXT NOT NULL, created_at TEXT NOT NULL, analytics TEXT, text_model TEXT
+                    attachments TEXT NOT NULL, created_at TEXT NOT NULL, analytics TEXT, text_model TEXT, stt_model TEXT
                 );
                 CREATE TABLE IF NOT EXISTS processed_turns (
                     message_id TEXT PRIMARY KEY, reply_id TEXT NOT NULL
@@ -73,6 +73,8 @@ class Repository:
                 db.execute("ALTER TABLE messages ADD COLUMN analytics TEXT")
             if "text_model" not in message_columns:
                 db.execute("ALTER TABLE messages ADD COLUMN text_model TEXT")
+            if "stt_model" not in message_columns:
+                db.execute("ALTER TABLE messages ADD COLUMN stt_model TEXT")
             if "mode" not in {row["name"] for row in db.execute("PRAGMA table_info(conversations)")}:
                 db.execute("ALTER TABLE conversations ADD COLUMN mode TEXT CHECK (mode IN ('live', 'replay'))")
                 for row in db.execute("SELECT data FROM audit WHERE event='turn_completed' ORDER BY seq"):
@@ -152,6 +154,8 @@ class Repository:
             message["analytics"] = json.loads(row["analytics"])
         if row["text_model"] is not None:
             message["text_model"] = row["text_model"]
+        if row["stt_model"] is not None:
+            message["stt_model"] = row["stt_model"]
         return message
 
     def pending_input(self, chat_id: str, message_id: str) -> tuple[dict, bool] | None:
@@ -165,10 +169,12 @@ class Repository:
             done = db.execute("SELECT 1 FROM processed_turns WHERE message_id=?", (message_id,)).fetchone()
             return {
                 "text": record["text"], "attachments": json.loads(record["attachments"]), "text_model": record["text_model"],
+                "stt_model": record["stt_model"],
             }, bool(done)
 
     def save_input(
         self, chat_id: str, message_id: str, text: str, attachments: list[dict], text_model: str | None = None,
+        *, stt_model: str | None = None,
     ) -> dict:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -179,10 +185,11 @@ class Repository:
             ).fetchone()
             if previous is not None:
                 raise ApprovalError("Retry the previous message before starting a new turn.")
-            self._message(db, message_id, chat_id, "customer", text, "und", attachments, text_model=text_model)
+            self._message(db, message_id, chat_id, "customer", text, "und", attachments, text_model=text_model,
+                          stt_model=stt_model)
             self._event(db, chat["session_id"], "customer_message", {
                 "conversation_id": chat_id, "message_id": message_id, "text": text, "attachments": attachments,
-                "text_model": text_model,
+                "text_model": text_model, "stt_model": stt_model,
             })
             return dict(chat)
 
@@ -280,19 +287,38 @@ class Repository:
                         return attachment
         raise MissingRecord
 
+    def speech_message(self, chat_id: str, message_id: str) -> dict:
+        with self.connection() as db:
+            chat = self._conversation(db, chat_id)
+            row = db.execute(
+                """SELECT text, language FROM messages
+                   WHERE id=? AND conversation_id=? AND role IN ('assistant', 'dispatcher')""",
+                (message_id, chat_id),
+            ).fetchone()
+            if row is None:
+                raise MissingRecord
+            return {**dict(row), "mode": chat["mode"] or self.default_mode}
+
+    def record_speech(self, chat_id: str, message_id: str, model: str, status: str, calls: list[dict]) -> None:
+        with self.connection() as db:
+            chat = self._conversation(db, chat_id)
+            self._event(db, chat["session_id"], "voice_reply_generated", {
+                "conversation_id": chat_id, "message_id": message_id, "model": model, "status": status, "calls": calls,
+            })
+
     def audit_events(self) -> list[dict]:
         with self.connection() as db:
             return [{**dict(row), "data": json.loads(row["data"])} for row in db.execute("SELECT * FROM audit ORDER BY seq")]
 
     def _message(
         self, db, message_id, chat_id, role, text, language, attachments,
-        analytics: MessageAnalytics | None = None, *, text_model: str | None = None,
+        analytics: MessageAnalytics | None = None, *, text_model: str | None = None, stt_model: str | None = None,
     ) -> None:
         db.execute(
-            """INSERT INTO messages (id, conversation_id, role, text, language, attachments, created_at, analytics, text_model)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO messages (id, conversation_id, role, text, language, attachments, created_at, analytics, text_model, stt_model)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (message_id, chat_id, role, text, language, dump(attachments), timestamp(),
-             dump(analytics) if analytics else None, text_model),
+             dump(analytics) if analytics else None, text_model, stt_model),
         )
 
     def _event(self, db, session, event, data) -> None:

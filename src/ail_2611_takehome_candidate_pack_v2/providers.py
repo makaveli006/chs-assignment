@@ -108,6 +108,13 @@ class LiveProviders:
         provider.text_model = model
         return provider
 
+    def with_audio_model(self, model: str) -> "LiveProviders":
+        if model == self.audio_model:
+            return self
+        provider = copy(self)
+        provider.audio_model = model
+        return provider
+
     def transcribe(self, path: Path, mime: str) -> Transcript:
         if self.openai is None:
             raise ProviderFailure("openai_key_missing")

@@ -3,6 +3,10 @@ export const CHAT_KEY = 'chs.demo.chat.v1';
 
 export type Mode = 'live' | 'replay';
 export type TextModel = { id: string; label: string; provider: 'anthropic' | 'openai'; description: string };
+export type SpeechModel = {
+  id: string; label: string; provider: 'munsit' | 'shunya' | 'uplift' | 'openai' | 'none';
+  description: string; languages: string[];
+};
 export type Attachment = { id: string; name: string; type: 'image' | 'voice' };
 export type MessageAnalytics = {
   status: 'measured' | 'replay' | 'no_model_call';
@@ -20,6 +24,7 @@ export type Message = {
   attachments: Attachment[];
   analytics?: MessageAnalytics;
   text_model?: string;
+  stt_model?: string;
 };
 export type Chat = { id: string; sender: string; mode: Mode; messages: Message[]; pending_message_id: string | null };
 export type ProgressStage =
@@ -32,6 +37,9 @@ export type Demo = {
   modes: Mode[];
   text_models?: TextModel[];
   default_text_model?: string | null;
+  stt_models?: SpeechModel[];
+  default_stt_model?: string | null;
+  tts_models?: SpeechModel[];
   senders: { phone: string; label: string }[];
   scenarios: Scenario[];
 };
@@ -86,6 +94,11 @@ async function fetchResponse(path: string, options?: RequestInit): Promise<Respo
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return (await fetchResponse(path, options)).json();
+}
+
+export async function requestSpeech(path: string, model: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetchResponse(path, { ...post({ model }), signal });
+  return response.blob();
 }
 
 export async function streamChatTurn(

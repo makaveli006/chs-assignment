@@ -10,6 +10,7 @@ requires-python = ">=3.13"
 dependencies = [
     "anthropic>=0.76",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "jsonschema>=4.23",
     "langgraph>=1.0",
     "langgraph-checkpoint-sqlite>=3.0",
@@ -26,7 +27,7 @@ ail-2611-takehome-candidate-pack-v2 = "ail_2611_takehome_candidate_pack_v2:main"
 chs = "ail_2611_takehome_candidate_pack_v2:main"
 
 [dependency-groups]
-dev = ["httpx>=0.28", "pytest>=8.3"]
+dev = ["pytest>=8.3"]
 
 [build-system]
 requires = ["uv_build>=0.12.21,<0.13.0"]

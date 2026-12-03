@@ -8,7 +8,8 @@ type Exposure = { total: string; under: string; over: string; hold: string; unqu
 type Review = { job_id: string; text: string; status: 'draft' | 'approved' | 'rejected'; revision: number; updated_at: string };
 type Group = {
   id: string; title: string; rank: number; owner: string; urgency: string; confidence: string; cause: string;
-  meter_ids: string[]; floors: number[]; gateways: string[]; rules: string[]; evidence: string; draft: string;
+  building: string; meter_ids: string[]; floors: number[]; gateways: string[]; rules: string[];
+  evidence: string; check: string; draft: string;
   flags: { id: string; meter_id: string; rule: string; severity: string; nights: number; message: string }[];
   baseline_sources: Record<string, string>;
   tonight: Exposure; subtotal: Exposure; review: Review;
@@ -30,9 +31,30 @@ const baselineLabels: Record<string, string> = {
   history_median: 'History median', registry_typical: 'Registry typical', unavailable: 'Unavailable',
 };
 const aed = new Intl.NumberFormat('en-AE', { style: 'currency', currency: 'AED' });
+const reportDate = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 
 function money(value: string) {
   return aed.format(Number(value));
+}
+
+function generatedWorkOrder(group: Group, night: string) {
+  const date = reportDate.format(new Date(night));
+  const team = group.owner === 'Developer' ? 'Developer team' : group.owner;
+  const floorLabel = group.floors.length === 1 ? 'Floor' : 'Floors';
+  const meterLabel = group.meter_ids.length === 1 ? 'meter' : 'meters';
+  const { total, unquantified, excluded } = group.tonight;
+  const billing = Number(total) === 0 && (unquantified || excluded)
+    ? `Too little data to estimate the billing impact for ${date}.`
+    : `${money(total)} for ${date}`;
+
+  return [
+    `- Team and timing — ${team} · ${group.urgency}`,
+    `- Location — ${group.building} · ${floorLabel} ${group.floors.join(', ')}`,
+    `- Meters — ${group.meter_ids.length} affected ${meterLabel} (${group.meter_ids.join(', ')})`,
+    `- What to check — ${group.check}`,
+    `- Why — ${group.evidence}`,
+    `- Estimated billing impact — ${billing}`,
+  ].join('\n');
 }
 
 export default function MorningTriage() {
@@ -163,8 +185,8 @@ export default function MorningTriage() {
                 ))}
               </ScrollView>
             </View>
-            <Investigation key={`${report.id}:${group.id}:${group.review.revision}`} group={group}
-              disabled={running || reviewing} onReview={(action, value) => void review(group, action, value)} />
+            <Investigation key={`${report.id}:${group.id}:${group.review.revision}`} group={group} night={report.night}
+              compact={compact} disabled={running || reviewing} onReview={(action, value) => void review(group, action, value)} />
           </View> : <View style={[base.card, styles.panel]}><Text style={base.body}>No flags to investigate for this night.</Text></View>}
           <View style={[base.card, styles.panel]}>
             <Text accessibilityRole="header" style={base.heading}>Estimation assumptions</Text>
@@ -210,14 +232,32 @@ function ExposureDetails({ tonight, subtotal, showTotal = false }: {
   </View>;
 }
 
-function Investigation({ group, disabled, onReview }: {
-  group: Group; disabled: boolean; onReview: (action: Decision, text?: string) => void;
+function WorkOrderBullets({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim().replace(/^[-•]\s+/, '')).filter(Boolean);
+  return <View role="list" accessibilityLabel="Work order details" style={styles.orderList}>
+    {lines.map((line, index) => {
+      const separator = line.indexOf(' — ');
+      return <View key={index} role="listitem" style={styles.orderBullet}>
+        <Text aria-hidden style={styles.orderMarker}>•</Text>
+        <Text style={[base.body, styles.orderCopy]}>
+          {separator > 0 ? <Text style={styles.orderLabel}>{line.slice(0, separator)}</Text> : null}
+          {separator > 0 ? line.slice(separator) : line}
+        </Text>
+      </View>;
+    })}
+  </View>;
+}
+
+function Investigation({ group, night, compact, disabled, onReview }: {
+  group: Group; night: string; compact: boolean; disabled: boolean;
+  onReview: (action: Decision, text?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(group.review.text);
+  const [text, setText] = useState('');
   const [showFlags, setShowFlags] = useState(false);
   const draft = group.review.status === 'draft';
-  return <View style={[base.card, styles.investigation, styles.panel]}>
+  const orderText = group.review.text === group.draft ? generatedWorkOrder(group, night) : group.review.text;
+  return <View style={[base.card, styles.investigation, styles.panel, compact && styles.mobileInvestigation]}>
     <View style={styles.detailHead}>
       <Text accessibilityRole="header" style={base.heading}>{group.title}</Text>
       <Badge urgent={group.urgency === 'Today'}>{group.urgency}</Badge>
@@ -247,14 +287,14 @@ function Investigation({ group, disabled, onReview }: {
       </View>
       {editing ? <Field accessibilityLabel="Work order text" value={text} onChangeText={setText}
         multiline editable={!disabled} style={styles.edit} maxLength={12000} />
-        : <Text style={base.body}>{group.review.text}</Text>}
+        : <WorkOrderBullets text={orderText} />}
       <View style={styles.controls}>
         {editing ? <>
           <Button disabled={disabled || !text.trim()} onPress={() => onReview('edit', text)}>Save draft</Button>
-          <Button quiet disabled={disabled} onPress={() => { setEditing(false); setText(group.review.text); }}>Cancel</Button>
+          <Button quiet disabled={disabled} onPress={() => setEditing(false)}>Cancel</Button>
         </> : draft ? <>
           <Button icon="checkmark-outline" disabled={disabled} onPress={() => onReview('approve')}>Approve</Button>
-          <Button quiet icon="create-outline" disabled={disabled} onPress={() => setEditing(true)}>Edit</Button>
+          <Button quiet icon="create-outline" disabled={disabled} onPress={() => { setText(orderText); setEditing(true); }}>Edit</Button>
           <Button quiet icon="close-outline" disabled={disabled} onPress={() => onReview('reject')}>Reject</Button>
         </> : <Text style={base.small}>Decision recorded for this report.</Text>}
       </View>
@@ -297,9 +337,15 @@ const styles = StyleSheet.create({
   rowTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
   rowRight: { alignItems: 'flex-end', gap: 1 },
   investigation: { flexGrow: 1, flexBasis: 0, maxWidth: '100%', alignSelf: 'stretch' },
+  mobileInvestigation: { flexGrow: 0, flexBasis: 'auto' },
   detailHead: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   flags: { gap: 5 },
   flag: { padding: 7, borderBottomWidth: 1, borderBottomColor: colors.line },
   order: { padding: 13, gap: 9, borderRadius: 10, backgroundColor: colors.green },
-  edit: { minHeight: 120, textAlignVertical: 'top' },
+  orderList: { gap: 5 },
+  orderBullet: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  orderMarker: { ...base.body, color: colors.accent, fontWeight: '800' },
+  orderCopy: { flex: 1, minWidth: 0 },
+  orderLabel: { fontWeight: '800' },
+  edit: { minHeight: 168, textAlignVertical: 'top' },
 });
